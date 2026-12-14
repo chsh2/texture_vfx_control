@@ -11,11 +11,18 @@ bl_info = {
     "category" : "Node"
 }
 
-import bpy
-from . import auto_load
-from .interfaces import panel_nla
+_needs_reload = "bpy" in locals()
 
-auto_load.init()
+import bpy
+from . import (
+    operators,
+    interfaces,
+)
+
+if _needs_reload:
+    import importlib
+    operators = importlib.reload(operators)
+    interfaces = importlib.reload(interfaces)
 
 def register():
     bpy.types.Scene.tfx_editor_sync_frames_fx = bpy.props.BoolProperty(
@@ -33,9 +40,9 @@ def register():
         default=False,
         description='Synchronize keyframes of material properties when video strips are moved. Please avoid using this option if a material contains multiple video textures'
     )
-    auto_load.register()
-    bpy.types.NLA_HT_header.prepend(panel_nla.draw_nla_header)
+    operators.register_classes()
+    interfaces.register_classes()
     
 def unregister():
-    bpy.types.NLA_HT_header.remove(panel_nla.draw_nla_header)
-    auto_load.unregister()
+    interfaces.unregister_classes()
+    operators.unregister_classes()
