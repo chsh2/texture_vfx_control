@@ -63,10 +63,13 @@ def select_objects_by_strips(context):
                             context.view_layer.objects.active = obj
                             break
 
-def set_strip_visibility(strip_state):
+def set_strip_visibility(strip_state, hide_option='ALPHA'):
     strip = strip_state.strip
-    subjects = []
+    subjects_tex = []
+    subjects_obj = []
+
     if strip.action and "tfxMediaNodeGroup" in strip.action:
+        target_mats = set()
         for mat in bpy.data.materials:
             if mat.node_tree:
                 group_nodes = [node for node in mat.node_tree.nodes if node.type == 'GROUP' and node.node_tree]
@@ -74,30 +77,73 @@ def set_strip_visibility(strip_state):
                     if 'TfxRoot' in group_node.node_tree.nodes:
                         inner_node_tree = group_node.node_tree.nodes['TfxRoot'].node_tree
                         if inner_node_tree.name == strip.action["tfxMediaNodeGroup"].name:
-                            subjects.append((mat.node_tree, group_node))
-    for subject, group_node in subjects:
+                            subjects_tex.append((mat.node_tree, group_node))
+                            target_mats.add(mat)
+        for obj in bpy.context.scene.objects:
+            if len([True for mat in obj.material_slots if mat.material in target_mats]) > 0:
+                subjects_obj.append(obj)
+
+    # Clear existing animations related to visibility
+    for subject, group_node in subjects_tex:
         datapath = f'nodes["{group_node.name}"].inputs[1].default_value'
         if subject.animation_data and subject.animation_data.action:
             fcurves = anim_utils.get_action_fcurves(subject.animation_data.action)
             fc = fcurves.find(datapath)
             if fc:
                 fcurves.remove(fc)
-        frame_current = bpy.context.scene.frame_current
-        if strip_state.hide_before:
-            bpy.context.scene.frame_set(int(strip_state.frame_start - 1))
-            group_node.inputs[1].default_value = True
-            subject.keyframe_insert(datapath)
-            bpy.context.scene.frame_set(int(strip_state.frame_start))
             group_node.inputs[1].default_value = False
-            subject.keyframe_insert(datapath)
-        if strip_state.hide_after:
-            bpy.context.scene.frame_set(int(strip_state.frame_end))
-            group_node.inputs[1].default_value = False
-            subject.keyframe_insert(datapath)
-            bpy.context.scene.frame_set(int(strip_state.frame_end + 1))
-            group_node.inputs[1].default_value = True
-            subject.keyframe_insert(datapath)
-        bpy.context.scene.frame_set(frame_current)
+    for subject in subjects_obj:
+        if subject.animation_data and subject.animation_data.action and 'tfxVisOwner' in subject:
+            fcurves = anim_utils.get_action_fcurves(subject.animation_data.action)
+            fc = fcurves.find('hide_viewport')
+            if fc:
+                fcurves.remove(fc)
+            fc = fcurves.find('hide_render')
+            if fc:
+                fcurves.remove(fc)
+            subject.hide_viewport = False
+            subject.hide_render = False
+
+    # Set keyframes either for texture alpha or object renders
+    if hide_option == 'ALPHA':
+        for subject, group_node in subjects_tex:
+            datapath = f'nodes["{group_node.name}"].inputs[1].default_value'
+            frame_current = bpy.context.scene.frame_current
+            if strip_state.hide_before:
+                bpy.context.scene.frame_set(int(strip_state.frame_start - 1))
+                group_node.inputs[1].default_value = True
+                subject.keyframe_insert(datapath)
+                bpy.context.scene.frame_set(int(strip_state.frame_start))
+                group_node.inputs[1].default_value = False
+                subject.keyframe_insert(datapath)
+            if strip_state.hide_after:
+                bpy.context.scene.frame_set(int(strip_state.frame_end))
+                group_node.inputs[1].default_value = False
+                subject.keyframe_insert(datapath)
+                bpy.context.scene.frame_set(int(strip_state.frame_end + 1))
+                group_node.inputs[1].default_value = True
+                subject.keyframe_insert(datapath)
+            bpy.context.scene.frame_set(frame_current)
+    elif hide_option == 'RENDER':
+        def hide_obj(sub, hide):
+            sub.hide_viewport = hide
+            sub.hide_render = hide
+            sub.keyframe_insert('hide_viewport')
+            sub.keyframe_insert('hide_render')
+        for subject in subjects_obj:
+            subject['tfxVisOwner'] = True
+            frame_current = bpy.context.scene.frame_current
+            if strip_state.hide_before:
+                bpy.context.scene.frame_set(int(strip_state.frame_start - 1))
+                hide_obj(subject, True)
+                bpy.context.scene.frame_set(int(strip_state.frame_start))
+                hide_obj(subject, False)
+            if strip_state.hide_after:
+                bpy.context.scene.frame_set(int(strip_state.frame_end))
+                hide_obj(subject, False)
+                bpy.context.scene.frame_set(int(strip_state.frame_end + 1))
+                hide_obj(subject, True)
+            bpy.context.scene.frame_set(frame_current)      
 
 def get_strip_flags(strip, fc):
     flags = set()
@@ -282,7 +328,8 @@ class PlaybackManagerModalOperator(bpy.types.Operator):
             if key not in self._strips_state:
                 state_changed[key] = None
             else:
-                if (self._strips_state[key].frame_start != strip_state.frame_start or
+                if (self._hide_option != context.scene.tfx_editor_hide_option or
+                    self._strips_state[key].frame_start != strip_state.frame_start or
                     self._strips_state[key].frame_end != strip_state.frame_end or
                     self._strips_state[key].hide_before != strip_state.hide_before or
                     self._strips_state[key].hide_after != strip_state.hide_after or
@@ -291,6 +338,7 @@ class PlaybackManagerModalOperator(bpy.types.Operator):
                 if self._strips_state[key].select != strip_state.select:
                     selection_changed = True
 
+        self._hide_option = context.scene.tfx_editor_hide_option
         self._strips_state = new_state
         return selection_changed, state_changed
 
@@ -307,12 +355,13 @@ class PlaybackManagerModalOperator(bpy.types.Operator):
 
         self._workspace = context.workspace
         self._scene = context.scene
+        self._hide_option = context.scene.tfx_editor_hide_option
 
         context.window_manager.modal_handler_add(self)
         _is_playback_manager_modal_running = True
         _, state_changed = self.update_state(context)
         for key in state_changed:
-            set_strip_visibility(self._strips_state[key])
+            set_strip_visibility(self._strips_state[key], self._hide_option)
 
         subject = anim_utils.get_global_playback_manager()
         if subject.animation_data:
@@ -378,7 +427,7 @@ class PlaybackManagerModalOperator(bpy.types.Operator):
                 if old_state is not None:
                     remap_keyframes(old_state, self._strips_state[key], use_left_pivot=(self._dragging_type != 1))
             for key in state_changed:
-                set_strip_visibility(self._strips_state[key])
+                set_strip_visibility(self._strips_state[key], self._hide_option)
             if len(state_changed) > 0:
                 bpy.context.view_layer.update()
 

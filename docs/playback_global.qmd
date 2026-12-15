@@ -62,6 +62,8 @@ To trim a video, looping or extension must be cancelled at first. Otherwise, the
 
 The visibility of a video outside the strip region can be set in the `[Hide the Video]` subpanel. It can hide the video before the playing starts and/or after the playing ends.
 
+A global option `[Editor Setting] > [Visibility Options]` determines how to hide a video. The default option hides a video by setting the texture alpha value to 0. Another option is to disable the object carrying the video in all viewports and renders. This option prevents the user from selecting a hidden video in the viewport, and also prevents render artifacts when a hidden video completely overlaps with a visible one. However, please do not use this option if an object or a material contains multiple video strips. Otherwise, the keyframe movement result may be unexpected. 
+
 ### Synchronizing Keyframes
 
 By default, after dragging or resizing a strip, if any effects on this video have keyframes, they will move with the strip to keep synchronized.

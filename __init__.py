@@ -40,6 +40,13 @@ def register():
         default=False,
         description='Synchronize keyframes of material properties when video strips are moved. Please avoid using this option if a material contains multiple video textures'
     )
+    bpy.types.Scene.tfx_editor_hide_option = bpy.props.EnumProperty(
+        name='Visibility Options',
+        items=[ ('ALPHA', 'Set Texture Opacity', 'Change the texture alpha value to 0 to make the video invisible'),
+                ('RENDER', 'Disable in Renders', 'Globally disable the object in viewports and renders. Please avoid using this option if a material contains multiple video textures')],
+        default='ALPHA',
+        description='Determine how to hide a video outside its timeline range'
+    )
     operators.register_classes()
     interfaces.register_classes()
     
