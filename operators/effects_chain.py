@@ -214,7 +214,7 @@ class SetTransitionPlaybackDriverOperator(bpy.types.Operator):
     def draw(self, context):
         layout = self.layout
         top_node = context.object.active_material.node_tree.nodes.active
-        if top_node.node_tree["tfxPlaybackControl"] == 1:
+        if top_node.node_tree.get("tfxPlaybackControl") == 1:
             layout.prop(self, "length")
     
     def invoke(self, context, event):
@@ -230,7 +230,7 @@ class SetTransitionPlaybackDriverOperator(bpy.types.Operator):
         image_node, media_node_tree = node_utils.get_active_image_node()
         suffix = media_node_tree.name[len("tfx_texture_"):]
         
-        if top_node.node_tree["tfxPlaybackControl"] == 1:
+        if top_node.node_tree.get("tfxPlaybackControl") == 1:
             datapath_duration = 'tfxFrameDuration'
             datapath_playhead = 'tfxPlayhead'
             subject = top_node.node_tree
@@ -238,7 +238,7 @@ class SetTransitionPlaybackDriverOperator(bpy.types.Operator):
             anim_utils.set_playhead_driver(
                 param_tree, self.length, subject, id_type, datapath_playhead, datapath_duration, self.transition_type == 'Out'
             )
-        elif top_node.node_tree["tfxPlaybackControl"] == 2:
+        elif top_node.node_tree.get("tfxPlaybackControl") == 2:
             for a in bpy.data.actions:
                 if "tfxMediaNodeGroup" in a and a["tfxMediaNodeGroup"] == media_node_tree:
                     action = a
@@ -249,7 +249,51 @@ class SetTransitionPlaybackDriverOperator(bpy.types.Operator):
                 
         return {'FINISHED'}
 
+def parse_driver(fc, expected_type):
+    """Detect only drivers set by this add-on with best effort"""
+    if not fc or not fc.driver:
+        return None
+    driver_json = {"type": expected_type}
 
+    if expected_type == 'LOCATION':
+        if fc.driver.type != 'AVERAGE' or len(fc.driver.variables) != 1:
+            return None
+        var = fc.driver.variables[0]
+        driver_json["object_name"] = var.name
+        return driver_json
+
+    if expected_type == 'TEMPORAL':
+        if fc.driver.type != 'SCRIPTED' or len(fc.driver.variables) < 1:
+            return None
+        var = fc.driver.variables[0]
+        if var.type != 'SINGLE_PROP' or len(var.targets) < 1:
+            return None
+        target = var.targets[0]
+        if target.id_type != 'SCENE' or target.data_path != 'frame_current':
+            return None
+        expr = fc.driver.expression
+        i = expr.find("*(t-")
+        if i < 0 or not expr.endswith(")"):
+            return None
+        try:
+            driver_json["rate"] = float(expr[:i])
+            driver_json["offset"] = round(float(expr[i+4:-1]))
+            return driver_json
+        except ValueError:
+            return None
+    
+    if expected_type == 'TRANSITION':
+        if fc.driver.type != 'SCRIPTED' or len(fc.driver.variables) < 1:
+            return None
+        expr = fc.driver.expression
+        i = expr.find("*d/")
+        j = expr.find(",", i)
+        if i >= 0 and j >= 0:
+            try:
+                driver_json["length"] = round(float(expr[i+3:j]))
+            except ValueError:
+                driver_json["length"] = 1
+        return driver_json
 
 def generate_json_config():
     json_output = {"effects": []}
@@ -262,13 +306,38 @@ def generate_json_config():
         effect_json = {"name": tree_info[1], "parameters": {}, "node_attributes": []}
 
         params = tree_info[0].nodes["TfxParam"].node_tree.nodes["Group Output"].inputs
-        for param in params:
+        for j,param in enumerate(params):
             if not param.name:
                 continue
             effect_json["parameters"][param.name] = {
                 "type": param.type, 
                 "value": tuple(param.default_value) if param.type in {'VECTOR', 'RGBA'} else param.default_value
             }
+            # Encode driver information
+            driver_json = None
+            if param.name == "Use Object Location":
+                if tree_info[0].animation_data:
+                    fc = tree_info[0].animation_data.drivers.find('nodes["TfxDriverObjLoc"].inputs[0].default_value')
+                    driver_json = parse_driver(fc, 'LOCATION')
+            elif param.name == "Random Seed" or param.name.startswith("Phase"):
+                tree = tree_info[0].nodes["TfxParam"].node_tree
+                if tree.animation_data:
+                    fc = tree.animation_data.drivers.find(f'nodes["Group Output"].inputs[{j}].default_value')
+                    driver_json = parse_driver(fc, 'TEMPORAL')
+                    if driver_json:
+                        from math import pi
+                        if param.name == "Random Seed":
+                            driver_json["length"] = round(1.0 / driver_json["rate"])
+                        else:
+                            driver_json["length"] = round(2.0 * pi / driver_json["rate"])
+            elif param.name in ("In", "Out"):
+                tree = tree_info[0].nodes["TfxParam"].node_tree
+                if tree.animation_data:
+                    fc = tree.animation_data.drivers.find(f'nodes["Group Output"].inputs[{j}].default_value')
+                    driver_json = parse_driver(fc, 'TRANSITION')
+                    
+            if driver_json is not None:
+                effect_json["parameters"][param.name]["driver"] = driver_json
         
         promoted_params = [] if "tfxPromoted" not in tree_info[0] else tree_info[0]["tfxPromoted"]
         for p in promoted_params:
@@ -308,7 +377,7 @@ def generate_json_config():
     json_output["effects"].reverse()
     return json.dumps(json_output, indent=4)
 
-def apply_json_config(json_config):
+def apply_json_config(json_config, apply_drivers=True):
     effects = json_config.get("effects", [])
     for effect in effects:
         fx = asset_manager.template_fx_lookup_map.get(effect["name"], None)
@@ -330,6 +399,27 @@ def apply_json_config(json_config):
                 continue
             if param.name in config["parameters"] and param.type == config["parameters"][param.name]["type"]:
                 param.default_value = config["parameters"][param.name]["value"]
+
+                if apply_drivers and "driver" in config["parameters"][param.name]:
+                    dr = config["parameters"][param.name]["driver"]
+                    if dr.get("type") == 'LOCATION':
+                        bpy.ops.tfx.set_effect_location_driver(
+                            obj_name = dr.get("object_name", ""),
+                            node_group_name = tree.name
+                        )
+                    elif dr.get("type") == 'TEMPORAL':
+                        bpy.ops.tfx.set_effect_temporal_driver(
+                            node_group_name = tree.name,
+                            param_name = param.name,
+                            length = int(dr.get("length", 1)),
+                            offset = int(dr.get("offset", 0))
+                        )
+                    elif dr.get("type") == 'TRANSITION':
+                        bpy.ops.tfx.set_transition_playback_driver(
+                            node_group_name = tree.name,
+                            transition_type = param.name,
+                            length = int(dr.get("length", 1))
+                        )
         
         for attr in config.get("node_attributes", []):
             node = tree.nodes[attr["node"]]
@@ -382,6 +472,17 @@ class PasteEffectsChain(bpy.types.Operator):
     bl_category = 'View'
     bl_options = {'REGISTER', 'UNDO'}
 
+    apply_drivers: bpy.props.BoolProperty(
+        name='Apply Drivers', default=True
+    )
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "apply_drivers")
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
     def execute(self, context):
         json_config = context.window_manager.clipboard
         try:
@@ -389,7 +490,7 @@ class PasteEffectsChain(bpy.types.Operator):
         except:
             self.report({'WARNING'}, "No configurations available in the clipboard.")
             return {'CANCELLED'}
-        apply_json_config(config)
+        apply_json_config(config, apply_drivers=self.apply_drivers)
         return {'FINISHED'}
 
 class SaveEffectsChain(bpy.types.Operator, ExportHelper):
@@ -427,6 +528,13 @@ class LoadEffectsChain(bpy.types.Operator, ImportHelper):
         default='*.json', 
         options={'HIDDEN'},
     )
+    apply_drivers: bpy.props.BoolProperty(
+        name='Apply Drivers', default=True
+    )
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "apply_drivers")
     
     def execute(self, context):
         try:
@@ -436,5 +544,5 @@ class LoadEffectsChain(bpy.types.Operator, ImportHelper):
         except Exception as e:
             self.report({'WARNING'}, f"Failed to load configuration: {str(e)}")
             return {'CANCELLED'}
-        apply_json_config(config)
+        apply_json_config(config, apply_drivers=self.apply_drivers)
         return {'FINISHED'}
