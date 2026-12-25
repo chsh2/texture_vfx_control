@@ -296,7 +296,7 @@ def parse_driver(fc, expected_type):
         return driver_json
 
 def generate_json_config():
-    json_output = {"effects": []}
+    json_output = {"effects": [], "frame_current": bpy.context.scene.frame_current}
     chain = node_utils.get_effect_chain_nodes()
     for i,tree_info in enumerate(chain):
         if i == 0:
@@ -305,7 +305,8 @@ def generate_json_config():
             continue
         effect_json = {"name": tree_info[1], "parameters": {}, "node_attributes": []}
 
-        params = tree_info[0].nodes["TfxParam"].node_tree.nodes["Group Output"].inputs
+        param_tree = tree_info[0].nodes["TfxParam"].node_tree
+        params = param_tree.nodes["Group Output"].inputs
         for j,param in enumerate(params):
             if not param.name:
                 continue
@@ -313,16 +314,32 @@ def generate_json_config():
                 "type": param.type, 
                 "value": tuple(param.default_value) if param.type in {'VECTOR', 'RGBA'} else param.default_value
             }
-            # Encode driver information
+            # Encode keyframes
+            if param_tree.animation_data and param_tree.animation_data.action:
+                fcurves = anim_utils.get_action_fcurves(param_tree.animation_data.action)
+                fcurves = [fc for fc in fcurves if fc.data_path == f'nodes["Group Output"].inputs[{j}].default_value' and len(fc.keyframe_points) > 0]
+                if len(fcurves) > 0:
+                    fcurves.sort(key=lambda fc: fc.array_index)
+                    frames_json = []
+                    for fc in fcurves:
+                        frame_json = [ 
+                            {
+                                "frame": p.co[0], "value": p.co[1],
+                                "interpolation": p.interpolation, "easing": p.easing,
+                                "handle_left": tuple(p.handle_left), "handle_left_type": p.handle_left_type,
+                                "handle_right": tuple(p.handle_right), "handle_right_type": p.handle_right_type,
+                            } for p in fc.keyframe_points]
+                        frames_json.append(frame_json)
+                    effect_json["parameters"][param.name]["animation"] = frames_json
+            # Encode driver information, enumerating all cases
             driver_json = None
             if param.name == "Use Object Location":
                 if tree_info[0].animation_data:
                     fc = tree_info[0].animation_data.drivers.find('nodes["TfxDriverObjLoc"].inputs[0].default_value')
                     driver_json = parse_driver(fc, 'LOCATION')
             elif param.name == "Random Seed" or param.name.startswith("Phase"):
-                tree = tree_info[0].nodes["TfxParam"].node_tree
-                if tree.animation_data:
-                    fc = tree.animation_data.drivers.find(f'nodes["Group Output"].inputs[{j}].default_value')
+                if param_tree.animation_data:
+                    fc = param_tree.animation_data.drivers.find(f'nodes["Group Output"].inputs[{j}].default_value')
                     driver_json = parse_driver(fc, 'TEMPORAL')
                     if driver_json:
                         from math import pi
@@ -331,11 +348,9 @@ def generate_json_config():
                         else:
                             driver_json["length"] = round(2.0 * pi / driver_json["rate"])
             elif param.name in ("In", "Out"):
-                tree = tree_info[0].nodes["TfxParam"].node_tree
-                if tree.animation_data:
-                    fc = tree.animation_data.drivers.find(f'nodes["Group Output"].inputs[{j}].default_value')
+                if param_tree.animation_data:
+                    fc = param_tree.animation_data.drivers.find(f'nodes["Group Output"].inputs[{j}].default_value')
                     driver_json = parse_driver(fc, 'TRANSITION')
-                    
             if driver_json is not None:
                 effect_json["parameters"][param.name]["driver"] = driver_json
         
@@ -377,7 +392,7 @@ def generate_json_config():
     json_output["effects"].reverse()
     return json.dumps(json_output, indent=4)
 
-def apply_json_config(json_config, apply_drivers=True):
+def apply_json_config(json_config, apply_drivers=True, apply_keyframes=True, frame_offset=0):
     effects = json_config.get("effects", [])
     for effect in effects:
         fx = asset_manager.template_fx_lookup_map.get(effect["name"], None)
@@ -394,11 +409,40 @@ def apply_json_config(json_config, apply_drivers=True):
     for config,tree_info in zip(effects, chain[:0:-1]):
         tree = tree_info[0]
         params = tree.nodes["TfxParam"].node_tree.nodes["Group Output"].inputs
-        for param in params:
+        for i,param in enumerate(params):
             if not param.name:
                 continue
             if param.name in config["parameters"] and param.type == config["parameters"][param.name]["type"]:
-                param.default_value = config["parameters"][param.name]["value"]
+
+                if apply_keyframes and "animation" in config["parameters"][param.name]:
+                    dp = f'nodes["Group Output"].inputs[{i}].default_value'
+                    channels = config["parameters"][param.name]["animation"]
+                    if len(channels) > 0:
+                        for c,ch in enumerate(channels):
+                            for data in ch:
+                                if len(channels) == 1:
+                                    param.default_value = data["value"]
+                                    tree.nodes["TfxParam"].node_tree.keyframe_insert(dp, frame=data["frame"]+frame_offset)
+                                else:
+                                    param.default_value[c] = data["value"]
+                                    tree.nodes["TfxParam"].node_tree.keyframe_insert(dp, frame=data["frame"]+frame_offset, index=c)
+
+                        fcurves = anim_utils.get_action_fcurves(tree.nodes["TfxParam"].node_tree.animation_data.action)
+                        for c,ch in enumerate(channels):
+                            fc = fcurves.find(dp, index=c)
+                            if not fc:
+                                continue
+                            for j,point in enumerate(fc.keyframe_points):
+                                point.interpolation = channels[c][j]["interpolation"]
+                                point.easing = channels[c][j]["easing"]
+                                point.handle_left_type = channels[c][j]["handle_left_type"]
+                                point.handle_right_type = channels[c][j]["handle_right_type"]
+                                point.handle_left = channels[c][j]["handle_left"]
+                                point.handle_right = channels[c][j]["handle_right"]
+                                point.handle_left[0] += frame_offset
+                                point.handle_right[0] += frame_offset
+                else:
+                    param.default_value = config["parameters"][param.name]["value"]
 
                 if apply_drivers and "driver" in config["parameters"][param.name]:
                     dr = config["parameters"][param.name]["driver"]
@@ -475,10 +519,21 @@ class PasteEffectsChain(bpy.types.Operator):
     apply_drivers: bpy.props.BoolProperty(
         name='Apply Drivers', default=True
     )
+    apply_keyframes: bpy.props.BoolProperty(
+        name='Apply Keyframes', default=True
+    )
+    frame_mapping: bpy.props.EnumProperty(
+        name='Frame Mapping',
+        items=[ ('ABSOLUTE', 'Absolute', 'Paste keyframes using the exact same frame numbers'),
+                ('RELATIVE', 'Relative', 'Offset the frame numbers based on the current frame')],
+        default='ABSOLUTE',
+    )
 
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "apply_drivers")
+        layout.prop(self, "apply_keyframes")
+        layout.prop(self, "frame_mapping")
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self)
@@ -490,7 +545,12 @@ class PasteEffectsChain(bpy.types.Operator):
         except:
             self.report({'WARNING'}, "No configurations available in the clipboard.")
             return {'CANCELLED'}
-        apply_json_config(config, apply_drivers=self.apply_drivers)
+        apply_json_config(
+            config, 
+            apply_drivers=self.apply_drivers, 
+            apply_keyframes=self.apply_keyframes,
+            frame_offset=0 if self.frame_mapping == 'ABSOLUTE' else context.scene.frame_current - config.get("frame_current", 1)
+        )
         return {'FINISHED'}
 
 class SaveEffectsChain(bpy.types.Operator, ExportHelper):
@@ -531,10 +591,21 @@ class LoadEffectsChain(bpy.types.Operator, ImportHelper):
     apply_drivers: bpy.props.BoolProperty(
         name='Apply Drivers', default=True
     )
+    apply_keyframes: bpy.props.BoolProperty(
+        name='Apply Keyframes', default=True
+    )
+    frame_mapping: bpy.props.EnumProperty(
+        name='Frame Mapping',
+        items=[ ('ABSOLUTE', 'Absolute', 'Paste keyframes using the exact same frame numbers'),
+                ('RELATIVE', 'Relative', 'Offset the frame numbers based on the current frame')],
+        default='ABSOLUTE',
+    )
 
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "apply_drivers")
+        layout.prop(self, "apply_keyframes")
+        layout.prop(self, "frame_mapping")
     
     def execute(self, context):
         try:
@@ -544,5 +615,10 @@ class LoadEffectsChain(bpy.types.Operator, ImportHelper):
         except Exception as e:
             self.report({'WARNING'}, f"Failed to load configuration: {str(e)}")
             return {'CANCELLED'}
-        apply_json_config(config, apply_drivers=self.apply_drivers)
+        apply_json_config(
+            config, 
+            apply_drivers=self.apply_drivers, 
+            apply_keyframes=self.apply_keyframes,
+            frame_offset=0 if self.frame_mapping == 'ABSOLUTE' else context.scene.frame_current - config.get("frame_current", 1)
+        )
         return {'FINISHED'}
