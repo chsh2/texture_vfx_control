@@ -15,11 +15,11 @@ Main features:
   - Non-destructive editing of multiple effects as a chain
   - Save effects as presets and transfer them between objects
 
-Current version: `v1.1`
+Current version: `v1.2`
 
 ## Requirements
 
-Blender 4.2 - 5.1
+Blender 4.2 - 5.3
 
 ## Credits
 
@@ -57,11 +57,11 @@ Texture VFX Control是一个Blender插件，作用于媒体纹理（图片、图
   - 复数特效的链式管理与非破坏性编辑
   - 保存特效作为预置、为多个物体批量应用特效
 
-当前插件版本： `v1.1`
+当前插件版本： `v1.2`
 
 ## 系统需求
 
-Blender 4.2 ~ 5.1
+Blender 4.2 ~ 5.3
 
 ## 致谢
 
