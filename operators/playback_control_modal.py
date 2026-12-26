@@ -567,7 +567,7 @@ class AppendMediaOperator(bpy.types.Operator, ImportHelper):
 
         # Convert the media with other add-on operators
         for obj in context.selected_objects:
-                obj.select_set(False)
+            obj.select_set(False)
         context.view_layer.objects.active = dst_obj
         bpy.ops.tfx.wrap_media(image_name=target_image.name)
         bpy.ops.tfx.add_playback_driver(controller='GLOBAL')

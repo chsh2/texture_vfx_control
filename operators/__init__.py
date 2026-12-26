@@ -31,6 +31,7 @@ _all_classes = [
     effects_chain.LoadEffectsChain,
     media_wrapper.WrapMediaOperator,
     media_wrapper.ReplaceMediaOperator,
+    media_wrapper.MakeSingleUserOperator,
     playback_control.AddPlaybackDriverOperator,
     playback_control.RemovePlaybackDriverOperator,
     playback_control.OpenGlobalManagerWorkspaceOperator,

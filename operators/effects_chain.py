@@ -572,7 +572,6 @@ class SaveEffectsChain(bpy.types.Operator, ExportHelper):
         try:
             with open(self.filepath, 'w') as f:
                 f.write(json_config)
-            self.report({'INFO'}, f"Effects chain configuration saved to {self.filepath}.")
         except Exception as e:
             self.report({'WARNING'}, f"Failed to save configuration: {str(e)}")
             return {'CANCELLED'}
