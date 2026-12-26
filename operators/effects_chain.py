@@ -45,6 +45,7 @@ class PushEffectOperator(bpy.types.Operator):
         else:
             fx_node_group.nodes['TfxRoot'].node_tree = inner_node_tree
         
+        node_utils.optimize_with_closure(fx_node_group)
         return {'FINISHED'}
 
 class PopEffectOperator(bpy.types.Operator):
