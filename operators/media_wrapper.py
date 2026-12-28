@@ -201,6 +201,7 @@ class MakeSingleUserOperator(bpy.types.Operator):
 
         alpha_animation_created = False
         tex_processed = {}
+        new_mat.node_tree.animation_data_clear()
         for to_replace,tex_info in nodes_tex.items():
             node_tree = new_mat.node_tree
             if tex_info[0] in tex_processed:
@@ -271,10 +272,9 @@ class MakeSingleUserOperator(bpy.types.Operator):
                 if track:
                     dst_strip = track.strips.get(new_img_name)
                     if dst_strip:
+                        dst_strip.action.frame_range = src_strip.action.frame_range
                         dst_strip.frame_start = src_strip.frame_start
                         dst_strip.frame_end = src_strip.frame_end
-                        dst_strip.action_frame_start = src_strip.action_frame_start
-                        dst_strip.action_frame_end = src_strip.action_frame_end
                         dst_strip.repeat = src_strip.repeat
                         dst_strip.scale = src_strip.scale
                         dst_strip.use_reverse = src_strip.use_reverse
