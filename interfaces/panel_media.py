@@ -18,8 +18,14 @@ class TFX_PT_panel_media_selection(bpy.types.Panel):
         layout = self.layout
         tex_groups_map, active_name = node_utils.list_tfx_node_groups(context.object.active_material)
         
+        mat_count = context.object.active_material.users
         for name in tex_groups_map:
-            layout.operator("tfx.set_node_active", text=name, icon='FILE_IMAGE', depress=(active_name==name)).image_name = name
+            if mat_count > 1:
+                split = layout.split(factor=0.8)
+                split.operator("tfx.set_node_active", text=name, icon='FILE_IMAGE', depress=(active_name==name)).image_name = name
+                split.operator("tfx.make_single_user", text=str(mat_count))
+            else:
+                layout.operator("tfx.set_node_active", text=name, icon='FILE_IMAGE', depress=(active_name==name)).image_name = name
         layout.separator(factor=0.25, type="LINE")
         layout.operator("tfx.wrap_media", icon='ADD')
         

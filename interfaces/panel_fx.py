@@ -59,19 +59,27 @@ class NewFxCategorySubMenuBase(bpy.types.Menu):
                     op.asset_file_name = item["file"]
                 break
 
-fx_info = asset_manager.template_fx_list
-for cat in fx_info:
-    class_name = f'TFX_MT_new_effect_by_category_{cat["category"].lower().replace(" ", "_").replace("/", "_")}'
-    menu_cls = type(
-        class_name,
-        (NewFxCategorySubMenuBase,),
-        {
-            "bl_label": cat["category"],
-            "bl_idname": class_name,
-            "category_name": cat["category"],
-        }
-    )
-    bpy.utils.register_class(menu_cls)
+_registered_menu_items = []
+def register_category_submenus():
+    fx_info = asset_manager.template_fx_list
+    _registered_menu_items.clear()
+    for cat in fx_info:
+        class_name = f'TFX_MT_new_effect_by_category_{cat["category"].lower().replace(" ", "_").replace("/", "_")}'
+        menu_cls = type(
+            class_name,
+            (NewFxCategorySubMenuBase,),
+            {
+                "bl_label": cat["category"],
+                "bl_idname": class_name,
+                "category_name": cat["category"],
+            }
+        )
+        _registered_menu_items.append(menu_cls)
+        bpy.utils.register_class(menu_cls)
+
+def unregister_category_submenus():
+    for menu_cls in _registered_menu_items:
+        bpy.utils.unregister_class(menu_cls)
 
 class TFX_PT_panel_fx_chain(bpy.types.Panel):
     bl_idname = 'TFX_PT_panel_fx_chain'

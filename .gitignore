@@ -1,6 +1,7 @@
 .vscode/
 __pycache__/
 /tests/
+/internal/
 *.py[cod]
 *.blend1
 *.zip

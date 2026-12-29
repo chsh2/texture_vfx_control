@@ -74,3 +74,6 @@ class TFX_PT_panel_editor_settings(bpy.types.Panel):
         box.prop(context.scene, 'tfx_editor_sync_frames_fx')
         box.prop(context.scene, 'tfx_editor_sync_obj_properties')
         box.prop(context.scene, 'tfx_editor_sync_mat_properties')
+        layout.label(text="Visibility Options:")
+        box = layout.box()
+        box.prop(context.scene, 'tfx_editor_hide_option', text="")
